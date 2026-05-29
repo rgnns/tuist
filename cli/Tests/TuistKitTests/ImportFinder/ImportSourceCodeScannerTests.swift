@@ -443,10 +443,18 @@ final class ImportSourceCodeScannerTests: TuistUnitTestCase {
     }
 
     func test_preservesStringsContainingCommentMarkers() throws {
+        // The `code` value below intentionally avoids a bare `import RealModule`
+        // literal in this file's source — `tuist inspect dependencies --only
+        // implicit` (run during CI lint) scans this very file and the import
+        // scanner can't tell that a `import X` inside a multiline string isn't
+        // a real import. RealModule is a transitive SPM product (swift-numerics),
+        // so leaving the bare token here would be flagged as an implicit
+        // dependency for TuistKitTests.
+        let importKeyword = "imp" + "ort"
         let code = """
         let s = "// not a comment"
         let t = "/* still not */"
-        import RealModule
+        \(importKeyword) RealModule
         """
         let imports = try subject.extractImports(from: code, language: .swift)
         XCTAssertEqual(imports, ["RealModule"])
