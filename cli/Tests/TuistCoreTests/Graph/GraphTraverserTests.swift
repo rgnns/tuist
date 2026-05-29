@@ -6022,6 +6022,35 @@ final class GraphTraverserTests: TuistUnitTestCase {
             return nil
         }
     }
+
+    func test_allTargetDependencies_cachesTransitiveClosure() throws {
+        // Given: a chain A -> B -> C -> D, all in the same project.
+        let targetA = Target.test(name: "A")
+        let targetB = Target.test(name: "B")
+        let targetC = Target.test(name: "C")
+        let targetD = Target.test(name: "D")
+        let project = Project.test(targets: [targetA, targetB, targetC, targetD])
+        let dependencies: [GraphDependency: Set<GraphDependency>] = [
+            .target(name: "A", path: project.path): Set([.target(name: "B", path: project.path)]),
+            .target(name: "B", path: project.path): Set([.target(name: "C", path: project.path)]),
+            .target(name: "C", path: project.path): Set([.target(name: "D", path: project.path)]),
+            .target(name: "D", path: project.path): Set([]),
+        ]
+        let graph = Graph.test(
+            path: project.path,
+            projects: [project.path: project],
+            dependencies: dependencies
+        )
+        let subject = GraphTraverser(graph: graph)
+
+        // When: we ask for A's transitive closure twice.
+        let first = subject.allTargetDependencies(path: project.path, name: "A")
+        let second = subject.allTargetDependencies(path: project.path, name: "A")
+
+        // Then: results match and contain the expected transitive closure.
+        XCTAssertEqual(first, second)
+        XCTAssertEqual(first.map(\.target.name).sorted(), ["B", "C", "D"])
+    }
 }
 
 private struct SDKPathAndStatus: Equatable {

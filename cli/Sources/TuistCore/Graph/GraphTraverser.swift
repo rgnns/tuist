@@ -33,6 +33,8 @@ public class GraphTraverser: GraphTraversing {
         SystemFrameworkMetadataProvider()
     private let targetDirectTargetDependenciesCache: ThreadSafe<[GraphTarget: [GraphTarget]]> =
         ThreadSafe([:])
+    private let transitiveClosureCache: ThreadSafe<[GraphTarget: Set<GraphTarget>]> =
+        ThreadSafe([:])
 
     public required init(graph: Graph) {
         self.graph = graph
@@ -182,6 +184,36 @@ public class GraphTraverser: GraphTraversing {
     }
 
     public func allTargetDependencies(traversingFromTargets: [GraphTarget]) -> Set<GraphTarget> {
+        // Fast path: single-root closures are cacheable and account for nearly
+        // all callers (`reachableModules` in GraphImportsLinter, scheme
+        // generation, dependency expansion, etc.). Multi-root calls fall
+        // through to the uncached path because we'd need a set-keyed cache.
+        if traversingFromTargets.count == 1, let root = traversingFromTargets.first {
+            if let cached = transitiveClosureCache.value[root] {
+                return cached
+            }
+            let computed = transitiveClosure([root]) { target in
+                if let cachedDirect = targetDirectTargetDependenciesCache.value[target] {
+                    return cachedDirect
+                }
+                let values = Array(
+                    directTargetDependencies(
+                        path: target.path,
+                        name: target.target.name
+                    )
+                )
+                .map(\.graphTarget)
+                targetDirectTargetDependenciesCache.mutate { cache in
+                    cache[target] = values
+                }
+                return values
+            }
+            transitiveClosureCache.mutate { cache in
+                cache[root] = computed
+            }
+            return computed
+        }
+
         return transitiveClosure(traversingFromTargets) { target in
             if let cachedTargetDependencies = targetDirectTargetDependenciesCache.value[target] {
                 return cachedTargetDependencies
