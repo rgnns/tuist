@@ -15,10 +15,6 @@
             #/@import\s+([A-Za-z_0-9]+)|#(?:import|include)\s+<([A-Za-z_0-9-]+)\//#
         private static let canImportConditionRegex =
             #/^canImport\s*\(\s*([A-Za-z_][A-Za-z0-9_]*)\s*\)$/#
-        private static let commentRegex =
-            #/\/\/.*?$|\/\*[\s\S]*?\*\//#.anchorsMatchLineEndings()
-        private static let blankLineRegex =
-            #/^\s*\n/#.anchorsMatchLineEndings()
 
         func extractImports(from sourceCode: String, language: ProgrammingLanguage) throws -> Set<String> {
             try extractImports(from: sourceCode, language: language, reachableModules: nil)
@@ -128,8 +124,84 @@
         }
 
         private func removeComments(from code: String) -> String {
-            code.replacing(Self.commentRegex, with: "")
-                .replacing(Self.blankLineRegex, with: "")
+            // Single-pass scanner. We strip `//` line comments and `/* … */` block
+            // comments while preserving string literals so that comment markers
+            // inside strings do not corrupt the output. This replaces a regex-based
+            // implementation that could go non-linear on large inputs (see PR #10474).
+            var output = String()
+            output.reserveCapacity(code.utf8.count)
+
+            enum State { case code, lineComment, blockComment, string, character }
+            var state: State = .code
+            var iterator = code.unicodeScalars.makeIterator()
+            var pending: Unicode.Scalar?
+
+            func next() -> Unicode.Scalar? {
+                if let p = pending { pending = nil; return p }
+                return iterator.next()
+            }
+
+            while let scalar = next() {
+                switch state {
+                case .code:
+                    if scalar == "/" {
+                        if let lookahead = iterator.next() {
+                            if lookahead == "/" {
+                                state = .lineComment
+                            } else if lookahead == "*" {
+                                state = .blockComment
+                            } else {
+                                output.unicodeScalars.append(scalar)
+                                pending = lookahead
+                            }
+                        } else {
+                            output.unicodeScalars.append(scalar)
+                        }
+                    } else if scalar == "\"" {
+                        output.unicodeScalars.append(scalar)
+                        state = .string
+                    } else {
+                        output.unicodeScalars.append(scalar)
+                    }
+                case .lineComment:
+                    if scalar == "\n" {
+                        output.unicodeScalars.append(scalar)
+                        state = .code
+                    }
+                case .blockComment:
+                    if scalar == "*" {
+                        if let lookahead = iterator.next() {
+                            if lookahead == "/" {
+                                state = .code
+                            } else {
+                                pending = lookahead
+                            }
+                        }
+                    }
+                    // Preserve newlines inside block comments so #if line accounting
+                    // in the caller is not perturbed. We only strip the comment text.
+                    if scalar == "\n" {
+                        output.unicodeScalars.append(scalar)
+                    }
+                case .string:
+                    output.unicodeScalars.append(scalar)
+                    if scalar == "\\" {
+                        if let escaped = next() {
+                            output.unicodeScalars.append(escaped)
+                        }
+                    } else if scalar == "\"" {
+                        state = .code
+                    }
+                case .character:
+                    // Swift has no single-quote string literal, so this state is
+                    // currently unreachable from `.code`. Left in place so the
+                    // switch is exhaustive without a default branch.
+                    state = .code
+                    output.unicodeScalars.append(scalar)
+                }
+            }
+
+            return output
         }
     }
 #endif

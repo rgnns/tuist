@@ -408,4 +408,67 @@ final class ImportSourceCodeScannerTests: TuistUnitTestCase {
         // Then
         XCTAssertEqual(imports, ["ProjectDescription", "ProjectDescriptionHelpers"])
     }
+
+    func test_stripsLineComments() throws {
+        let code = """
+        import A // trailing
+        // leading
+        import B
+        """
+        let imports = try subject.extractImports(from: code, language: .swift)
+        XCTAssertEqual(imports, ["A", "B"])
+    }
+
+    func test_stripsBlockComments_singleLine() throws {
+        let code = """
+        /* import IgnoredA */
+        import RealA
+        import RealB /* inline */
+        """
+        let imports = try subject.extractImports(from: code, language: .swift)
+        XCTAssertEqual(imports, ["RealA", "RealB"])
+    }
+
+    func test_stripsBlockComments_multiLine() throws {
+        let code = """
+        /*
+        import Ignored
+        spanning multiple
+        lines
+        */
+        import Kept
+        """
+        let imports = try subject.extractImports(from: code, language: .swift)
+        XCTAssertEqual(imports, ["Kept"])
+    }
+
+    func test_preservesStringsContainingCommentMarkers() throws {
+        let code = """
+        let s = "// not a comment"
+        let t = "/* still not */"
+        import RealModule
+        """
+        let imports = try subject.extractImports(from: code, language: .swift)
+        XCTAssertEqual(imports, ["RealModule"])
+    }
+
+    func test_largeSourceFileCompletesQuickly() throws {
+        // Reproduces the PR #10474 regression: a multi-MB generated file with no
+        // block comments must not push the regex engine into pathological behaviour.
+        // The body is a stream of `let x_N = N` lines plus a single `import Real`.
+        var lines = ["import Real"]
+        for index in 0 ..< 200_000 {
+            lines.append("let x_\(index) = \(index)")
+        }
+        let code = lines.joined(separator: "\n")
+
+        let start = Date()
+        let imports = try subject.extractImports(from: code, language: .swift)
+        let elapsed = Date().timeIntervalSince(start)
+
+        XCTAssertEqual(imports, ["Real"])
+        // 5 seconds is generous; the goal is to fail loudly on a regression that
+        // reintroduces O(n^2) behaviour. Local single-pass runs complete in <0.5s.
+        XCTAssertLessThan(elapsed, 5.0, "removeComments must remain O(n); took \(elapsed)s")
+    }
 }
