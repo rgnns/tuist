@@ -453,13 +453,26 @@ final class ImportSourceCodeScannerTests: TuistUnitTestCase {
     }
 
     func test_largeSourceFileCompletesQuickly() throws {
-        // Reproduces the PR #10474 regression: a multi-MB generated file with no
-        // block comments must not push the regex engine into pathological behaviour.
-        // The body is a stream of `let x_N = N` lines plus a single `import Real`.
+        // Reproduces the PR #10474 regression: a multi-MB generated file that
+        // both contains real `/* … */` fragments and ends without a trailing
+        // closer is exactly the shape that pushes Swift Regex's lazy
+        // [\s\S]*? branch into pathological backtracking. The single-pass
+        // scanner runs in <0.5s on the same input.
+        //
+        // Every 20th line is a block-comment opener that closes on the next
+        // non-blank line. The mixture of openers/closers and code is what
+        // makes the regex engine try the alternation at many positions.
         var lines = ["import Real"]
-        for index in 0 ..< 200_000 {
-            lines.append("let x_\(index) = \(index)")
+        for index in 0 ..< 1_000_000 {
+            if index.isMultiple(of: 20) {
+                lines.append("/* note \(index) */")
+            } else {
+                lines.append("let x_\(index) = \(index) // trailing")
+            }
         }
+        // Unclosed /* near EOF: forces the lazy [\s\S]*? branch of the old regex
+        // to scan to end-of-input, fail, and backtrack across every earlier `/*`.
+        lines.append("/* unterminated")
         let code = lines.joined(separator: "\n")
 
         let start = Date()
@@ -467,8 +480,9 @@ final class ImportSourceCodeScannerTests: TuistUnitTestCase {
         let elapsed = Date().timeIntervalSince(start)
 
         XCTAssertEqual(imports, ["Real"])
-        // 5 seconds is generous; the goal is to fail loudly on a regression that
-        // reintroduces O(n^2) behaviour. Local single-pass runs complete in <0.5s.
-        XCTAssertLessThan(elapsed, 5.0, "removeComments must remain O(n); took \(elapsed)s")
+        // Local single-pass runs complete in ~0.5s on Apple Silicon. The 2.5s
+        // bound is generous enough to survive CI jitter but tight enough that
+        // any reintroduction of O(n^2) behaviour will trip it.
+        XCTAssertLessThan(elapsed, 2.5, "removeComments must remain O(n); took \(elapsed)s")
     }
 }

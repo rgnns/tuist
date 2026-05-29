@@ -128,10 +128,19 @@
             // comments while preserving string literals so that comment markers
             // inside strings do not corrupt the output. This replaces a regex-based
             // implementation that could go non-linear on large inputs (see PR #10474).
+            //
+            // Known limitations:
+            // - Raw string literals (`#"…"#`, `##"…"##`) are not recognised. The
+            //   first unescaped `"` is treated as the terminator. In practice this
+            //   does not affect import extraction because raw strings almost never
+            //   sit between the file header and the last `import`.
+            // - Multiline string literals (`"""…"""`) work implicitly: each pair of
+            //   `"` toggles the scanner between `.code` and `.string`, leaving the
+            //   body in `.string` so its content is preserved verbatim.
             var output = String()
             output.reserveCapacity(code.utf8.count)
 
-            enum State { case code, lineComment, blockComment, string, character }
+            enum State { case code, lineComment, blockComment, string }
             var state: State = .code
             var iterator = code.unicodeScalars.makeIterator()
             var pending: Unicode.Scalar?
@@ -145,7 +154,7 @@
                 switch state {
                 case .code:
                     if scalar == "/" {
-                        if let lookahead = iterator.next() {
+                        if let lookahead = next() {
                             if lookahead == "/" {
                                 state = .lineComment
                             } else if lookahead == "*" {
@@ -170,7 +179,7 @@
                     }
                 case .blockComment:
                     if scalar == "*" {
-                        if let lookahead = iterator.next() {
+                        if let lookahead = next() {
                             if lookahead == "/" {
                                 state = .code
                             } else {
@@ -178,8 +187,8 @@
                             }
                         }
                     }
-                    // Preserve newlines inside block comments so #if line accounting
-                    // in the caller is not perturbed. We only strip the comment text.
+                    // Preserve newlines so the caller's per-line scan of `#if` / `import`
+                    // directives is not disturbed. We only strip the comment text.
                     if scalar == "\n" {
                         output.unicodeScalars.append(scalar)
                     }
@@ -192,12 +201,6 @@
                     } else if scalar == "\"" {
                         state = .code
                     }
-                case .character:
-                    // Swift has no single-quote string literal, so this state is
-                    // currently unreachable from `.code`. Left in place so the
-                    // switch is exhaustive without a default branch.
-                    state = .code
-                    output.unicodeScalars.append(scalar)
                 }
             }
 
