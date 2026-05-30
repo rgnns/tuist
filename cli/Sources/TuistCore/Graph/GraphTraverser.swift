@@ -9,7 +9,7 @@ import func TSCBasic.topologicalSort
 import func TSCBasic.transitiveClosure
 
 // swiftlint:disable type_body_length
-public class GraphTraverser: GraphTraversing {
+public class GraphTraverser: GraphTraversing, @unchecked Sendable {
     public var name: String { graph.name }
     public var hasPackages: Bool { !graph.packages.flatMap(\.value).isEmpty }
     public var path: Path.AbsolutePath { graph.path }

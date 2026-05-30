@@ -2,6 +2,7 @@ import FileSystem
 import Foundation
 import Path
 import Testing
+import TuistCore
 import TuistSupport
 import TuistTesting
 import XcodeGraph
@@ -130,6 +131,31 @@ struct TargetImportsScannerTests {
         }
     }
 
+    @Test func targetImportsMap_runsTargetsConcurrently() async throws {
+        // Given: 8 internal targets, each with a single source. The mock scanner
+        // sleeps briefly per call and records how many calls were in flight at
+        // peak. A serial loop tops out at 1; the new parallel loop must exceed 1.
+        let projectPath = try AbsolutePath(validating: "/tmp/Project")
+        let targets: [Target] = (0 ..< 8).map { i in Target.test(name: "T\(i)") }
+        let project = Project.test(path: projectPath, targets: targets)
+        let graph = Graph.test(projects: [projectPath: project], dependencies: [:])
+        let graphTraverser = GraphTraverser(graph: graph)
+
+        let scanner = ConcurrencyRecordingScanner()
+        let subject = GraphImportsLinter(targetScanner: scanner)
+
+        // When
+        _ = try await subject.lint(
+            graphTraverser: graphTraverser,
+            inspectType: .implicit,
+            ignoreTagsMatching: []
+        )
+
+        // Then
+        let observed = await scanner.maxConcurrent
+        #expect(observed > 1, "expected target scans to overlap, max concurrent was \(observed)")
+    }
+
     @Test func imports_limitsConcurrentFileScans() async throws {
         // Given
         let sourceCodeReader = ConcurrentSourceCodeReader()
@@ -152,6 +178,19 @@ struct TargetImportsScannerTests {
         // Then
         #expect(result == ["SecondTarget"])
         #expect(await sourceCodeReader.maxConcurrentReads <= 3)
+    }
+}
+
+private actor ConcurrencyRecordingScanner: TargetImportsScanning {
+    private var active = 0
+    private(set) var maxConcurrent = 0
+
+    func imports(for _: XcodeGraph.Target, reachableModules _: Set<String>?) async throws -> Set<String> {
+        active += 1
+        maxConcurrent = max(maxConcurrent, active)
+        defer { active -= 1 }
+        try await Task.sleep(nanoseconds: 50_000_000) // 50ms
+        return []
     }
 }
 

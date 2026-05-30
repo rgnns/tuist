@@ -1,6 +1,8 @@
 #if os(macOS)
+    import Foundation
     import TuistCore
     import TuistLoader
+    import TuistSupport
     import XcodeGraph
 
     enum InspectType {
@@ -42,8 +44,7 @@
             graphTraverser: GraphTraverser,
             inspectType: InspectType
         ) async throws -> [Target: Set<String>] {
-            let allInternalTargets = graphTraverser
-                .allInternalTargets()
+            let allInternalTargets = graphTraverser.allInternalTargets()
             let allTargets = allInternalTargets
                 .union(graphTraverser.allExternalTargets())
                 .filter {
@@ -57,18 +58,28 @@
                         return true
                     }
                 }
-            var observedTargetImports: [Target: Set<String>] = [:]
 
             let allTargetNames = Set(allTargets.map(\.target.productName))
+            let targetsArray = Array(allInternalTargets)
+            let scanner = targetScanner
 
-            for target in allInternalTargets {
+            // Bound the per-target concurrency. Per-target file-scan concurrency is
+            // already capped at 100 inside TargetImportsScanner, so the net cap is
+            // `targetParallelism * 100` concurrent reads. We pick a small multiple
+            // of the CPU count: scans are mostly I/O + parsing, and going wider
+            // doesn't help and can exhaust fd limits.
+            let targetParallelism = max(2, ProcessInfo.processInfo.activeProcessorCount)
+
+            let results: [(Target, Set<String>)] = try await targetsArray.concurrentMap(
+                maxConcurrentTasks: targetParallelism
+            ) { target in
                 let reachableModules = reachableModules(
                     for: target,
                     graphTraverser: graphTraverser,
                     allTargetNames: allTargetNames
                 )
                 let sourceDependencies = Set(
-                    try await targetScanner.imports(for: target.target, reachableModules: reachableModules)
+                    try await scanner.imports(for: target.target, reachableModules: reachableModules)
                 )
 
                 let explicitTargetDependencies = explicitTargetDependencies(
@@ -79,16 +90,19 @@
                     excludeEmbeddableWatchApps: inspectType == .redundant
                 )
 
-                let observedImports = switch inspectType {
+                let observedImports: Set<String> = switch inspectType {
                 case .redundant:
                     explicitTargetDependencies.subtracting(sourceDependencies)
                 case .implicit:
                     sourceDependencies.subtracting(explicitTargetDependencies)
                         .intersection(allTargetNames)
                 }
-                if !observedImports.isEmpty {
-                    observedTargetImports[target.target] = observedImports
-                }
+                return (target.target, observedImports)
+            }
+
+            var observedTargetImports: [Target: Set<String>] = [:]
+            for (target, imports) in results where !imports.isEmpty {
+                observedTargetImports[target] = imports
             }
             return observedTargetImports
         }

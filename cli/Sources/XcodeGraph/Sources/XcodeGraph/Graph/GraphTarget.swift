@@ -1,7 +1,9 @@
 import Foundation
 import Path
 
-public struct GraphTarget: Equatable, Hashable, Comparable, CustomDebugStringConvertible, CustomStringConvertible, Codable {
+public struct GraphTarget: Equatable, Hashable, Comparable, CustomDebugStringConvertible, CustomStringConvertible, Codable,
+    Sendable
+{
     /// Path to the directory that contains the project where the target is defined.
     public let path: AbsolutePath
 
