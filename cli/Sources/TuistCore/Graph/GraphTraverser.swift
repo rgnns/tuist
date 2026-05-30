@@ -9,6 +9,15 @@ import func TSCBasic.topologicalSort
 import func TSCBasic.transitiveClosure
 
 // swiftlint:disable type_body_length
+
+/// Traverses a project's `Graph`.
+///
+/// `@unchecked Sendable`: all mutable state on this class lives behind
+/// `ThreadSafe` (`targetDirectTargetDependenciesCache`,
+/// `transitiveClosureCache`) or other thread-safe caches
+/// (`conditionCache`, `swiftPluginExecutablesCache`); every other stored
+/// property is `let` and assigned in `init`. New stored properties MUST
+/// preserve this invariant or the conformance must be removed.
 public class GraphTraverser: GraphTraversing, @unchecked Sendable {
     public var name: String { graph.name }
     public var hasPackages: Bool { !graph.packages.flatMap(\.value).isEmpty }

@@ -61,7 +61,6 @@
 
             let allTargetNames = Set(allTargets.map(\.target.productName))
             let targetsArray = Array(allInternalTargets)
-            let scanner = targetScanner
 
             // Bound the per-target concurrency. Per-target file-scan concurrency is
             // already capped at 100 inside TargetImportsScanner, so the net cap is
@@ -79,7 +78,7 @@
                     allTargetNames: allTargetNames
                 )
                 let sourceDependencies = Set(
-                    try await scanner.imports(for: target.target, reachableModules: reachableModules)
+                    try await targetScanner.imports(for: target.target, reachableModules: reachableModules)
                 )
 
                 let explicitTargetDependencies = explicitTargetDependencies(
